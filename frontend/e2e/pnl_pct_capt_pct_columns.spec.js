@@ -311,7 +311,8 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     const captText = (await captPctCell.textContent()).trim();
     expect(captText.length, 'Capt % cell must not be empty').toBeGreaterThan(0);
     expect(captText).not.toMatch(/NaN|undefined|Infinity/);
-    expect(captText === '—' || /^-?\d[\d,]*\.\d{2}%$/.test(captText), `Capt % cell text "${captText}" must be '—' or a formatted percentage`).toBe(true);
+    // pctFmt keeps two decimals below 100 and none from 100 up.
+    expect(captText === '—' || /^-?(\d{1,2}\.\d{2}|[1-9]\d{2}|[1-9]\d{0,2}(,\d{2,3})+)%$/.test(captText), `Capt % cell text "${captText}" must be '—' or a formatted percentage`).toBe(true);
   });
 
   test('TOTAL row P&L cell sits at span index 12 (Day P&L follows Model, ahead of P&L); 26 direct <span> children on the default \'legs\' tab', async ({ page }) => {

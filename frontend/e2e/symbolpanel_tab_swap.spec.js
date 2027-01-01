@@ -11,6 +11,7 @@
 // Tested against /orders since the page mounts SymbolPanel inline,
 // so we can drive the tab strip without a modal open.
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
@@ -23,8 +24,8 @@ test('SymbolPanel: tab swap drives symbol picker (root on chain, contract on tic
     body: JSON.stringify({
       cycle_date: '2026-12-15', count: 2,
       items: [
-        { s: 'NIFTY26DEC22000CE', e: 'NFO', t: 'CE', ls: 75, ts: 0.05, u: 'NIFTY', x: '2026-12-29', k: 22000 },
-        { s: 'NIFTY26DEC22000PE', e: 'NFO', t: 'PE', ls: 75, ts: 0.05, u: 'NIFTY', x: '2026-12-29', k: 22000 },
+        { s: 'NIFTY26DEC22000CE', e: 'NFO', t: 'CE', ls: 75, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 22000 },
+        { s: 'NIFTY26DEC22000PE', e: 'NFO', t: 'PE', ls: 75, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 22000 },
       ],
     }),
   }));

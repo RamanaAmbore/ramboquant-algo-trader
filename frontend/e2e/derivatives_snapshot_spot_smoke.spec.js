@@ -19,6 +19,7 @@
  *   --project=chromium-desktop --workers=1
  */
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
@@ -39,8 +40,8 @@ test.describe('/admin/derivatives — Snapshot card spot price smoke', () => {
         optionRow({ symbol: 'BANKNIFTY26DEC48000PE', qty: -1, avgCost: 200, ltp: 180 }),
       ],
       items: [
-        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-        { s: 'BANKNIFTY26DEC48000PE', e: 'NFO', t: 'PE', ls: 15, ts: 0.05, u: 'BANKNIFTY', x: '2026-12-31', k: 48000 },
+        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+        { s: 'BANKNIFTY26DEC48000PE', e: 'NFO', t: 'PE', ls: 15, ts: 0.05, u: 'BANKNIFTY', x: FUTURE_EXPIRY, k: 48000 },
       ],
     });
     await page.route('**/api/quote/batch', async (route) => {

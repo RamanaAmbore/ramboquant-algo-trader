@@ -48,6 +48,7 @@
  *               operator-visible bug this plan fixes.
  */
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
@@ -317,8 +318,8 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
         rich({ symbol: 'NIFTY26DEC25000CE', account: 'ZJ6294', qty: -1, avgCost: 150, ltp: 120 }),
       ],
       items: [
-        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-        { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 24000 },
+        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+        { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 24000 },
       ],
     });
   }

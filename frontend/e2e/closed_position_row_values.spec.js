@@ -9,6 +9,7 @@
  *   npx playwright test e2e/closed_position_row_values.spec.js \
  *     --project=chromium-desktop --project=mobile-portrait --workers=1
  */
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockInstrumentMasterB } from './fixtures/groupB_env.js';
@@ -59,7 +60,7 @@ async function install(page, rows) {
   // Instrument master: the MCX GOLD contracts in the closed rows, so lot size
   // resolves (qty_net / lots are derived from it) instead of an empty envelope.
   await mockInstrumentMasterB(page, ['GOLD26DEC126000PE', 'GOLD26DEC127000CE', 'GOLD26DEC125000PE', 'GOLD26DEC128000PE'].map((s) => ({
-    s, e: 'MCX', t: s.endsWith('CE') ? 'CE' : 'PE', ls: 100, ts: 1, u: 'GOLD', x: '2026-12-31', k: Number(s.match(/(\d+)(CE|PE)$/)[1]),
+    s, e: 'MCX', t: s.endsWith('CE') ? 'CE' : 'PE', ls: 100, ts: 1, u: 'GOLD', x: FUTURE_EXPIRY, k: Number(s.match(/(\d+)(CE|PE)$/)[1]),
   })));
   await page.route(/\/api\/market\/status\/?(\?.*)?$/, (r) =>
     r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MARKET_OPEN) }));

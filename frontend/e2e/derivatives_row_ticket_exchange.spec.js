@@ -16,6 +16,7 @@
  * own exchange.
  */
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
@@ -38,7 +39,7 @@ function _ceRow(sym, qty, exchange) {
 
 async function _mockEndpoints(page, qty = 0) {
   // The contract is not in the instruments cache: only the row knows it is MCX.
-  const instruments = [{ s: 'NIFTY26DECFUT', e: 'NFO', t: 'FUT', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-12-29' }];
+  const instruments = [{ s: 'NIFTY26DECFUT', e: 'NFO', t: 'FUT', ls: 50, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY }];
   await page.route('**/api/positions**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ rows: [_ceRow(SYM, qty, 'MCX')], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),

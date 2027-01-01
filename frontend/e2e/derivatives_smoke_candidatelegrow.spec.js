@@ -1,3 +1,4 @@
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
@@ -14,8 +15,8 @@ async function loginAsAdmin(page) {
       optionRow({ symbol: 'NIFTY26DEC24000PE', qty: -1, avgCost: 90, ltp: 60 }),
     ],
     items: [
-      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-      { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 24000 },
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+      { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 24000 },
     ],
   });
 }

@@ -45,6 +45,7 @@
  *   --project=mobile-landscape --workers=1
  */
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow, defaultStrategy } from './fixtures/derivMock.js';
@@ -66,7 +67,7 @@ async function authOnce(page) {
   const sym = 'CRUDEOIL26DEC5000CE';
   await mockDerivativesApi(page, {
     rows: [optionRow({ symbol: sym, qty: -2, avgCost: 200, ltp: 180, exchange: 'MCX' })],
-    items: [{ s: sym, e: 'MCX', t: 'CE', ls: 100, ts: 0.1, u: 'CRUDEOIL', x: '2026-12-18', k: 5000 }],
+    items: [{ s: sym, e: 'MCX', t: 'CE', ls: 100, ts: 0.1, u: 'CRUDEOIL', x: FUTURE_EXPIRY, k: 5000 }],
     strategy: { ...defaultStrategy(sym, 5000), underlying: 'CRUDEOIL' },
   });
 }

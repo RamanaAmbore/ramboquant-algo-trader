@@ -35,6 +35,7 @@
  *   --project=chromium-desktop --project=mobile-portrait --workers=1
  */
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow, defaultStrategy } from './fixtures/derivMock.js';
@@ -55,7 +56,7 @@ async function loginAsAdmin(page) {
   await blockLiveTicks(page);
   await mockDerivativesApi(page, {
     rows: [optionRow({ symbol: HELD_SYM, qty: -1, avgCost: 10, ltp: 8 })],
-    items: [{ s: HELD_SYM, e: 'NFO', t: 'CE', ls: 2000, ts: 0.05, u: HELD_ROOT, x: '2026-12-31', k: 300 }],
+    items: [{ s: HELD_SYM, e: 'NFO', t: 'CE', ls: 2000, ts: 0.05, u: HELD_ROOT, x: FUTURE_EXPIRY, k: 300 }],
     strategy: { ...defaultStrategy(HELD_SYM, 300), underlying: HELD_ROOT },
   });
 }

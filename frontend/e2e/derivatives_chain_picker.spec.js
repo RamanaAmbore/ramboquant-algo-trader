@@ -24,6 +24,7 @@
  *               both desktop (1400 px) and mobile (390 px) viewports.
  */
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
@@ -40,8 +41,8 @@ const ROWS = [
   optionRow({ symbol: 'BHEL26DEC300CE', qty: -1, avgCost: 10, ltp: 8, extra: { exchange: 'NFO' } }),
 ];
 const ITEMS = [
-  { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-  { s: 'BHEL26DEC300CE', e: 'NFO', t: 'CE', ls: 2000, ts: 0.05, u: 'BHEL', x: '2026-12-31', k: 300 },
+  { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+  { s: 'BHEL26DEC300CE', e: 'NFO', t: 'CE', ls: 2000, ts: 0.05, u: 'BHEL', x: FUTURE_EXPIRY, k: 300 },
 ];
 
 async function setup(page, onPositions) {

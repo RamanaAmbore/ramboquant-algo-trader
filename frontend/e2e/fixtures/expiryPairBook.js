@@ -1,3 +1,4 @@
+import { FUTURE_EXPIRY } from './futureExpiry.js';
 /**
  * Synthetic MCX book for the Paired / Exp Close pair tests (#179), with the
  * plan the server's own netting and `build_exchange_plan` produce for it
@@ -16,7 +17,7 @@ export const pairKey = (symbol, account = 'ZG####') => `${account}|MCX|${symbol}
 
 const leg = (symbol, o) => ({
   id: pairKey(symbol), leg_key: pairKey(symbol), account: 'ZG####', symbol, product: 'NRML',
-  underlying: 'CRUDEOIL', expiry: '2026-12-29', depth_pct: 1, order_status: null, order_id: null, ...o,
+  underlying: 'CRUDEOIL', expiry: FUTURE_EXPIRY, depth_pct: 1, order_status: null, order_id: null, ...o,
 });
 
 export const PAIR_LEGS = [

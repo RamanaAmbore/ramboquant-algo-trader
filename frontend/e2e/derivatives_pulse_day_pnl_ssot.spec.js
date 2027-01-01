@@ -50,6 +50,7 @@
  *   UX     — DAY P&L row in payoff overlay renders for flat days (dayPnl=0 no longer hidden)
  */
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
@@ -66,8 +67,8 @@ async function armBook(page) {
       rich({ symbol: 'CRUDEOIL26DEC5000CE', qty: -2, avgCost: 200, ltp: 180, exchange: 'MCX' }),
     ],
     items: [
-      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-      { s: 'CRUDEOIL26DEC5000CE', e: 'MCX', t: 'CE', ls: 100, ts: 0.1, u: 'CRUDEOIL', x: '2026-12-18', k: 5000 },
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+      { s: 'CRUDEOIL26DEC5000CE', e: 'MCX', t: 'CE', ls: 100, ts: 0.1, u: 'CRUDEOIL', x: FUTURE_EXPIRY, k: 5000 },
     ],
   });
   // Pulse (unlike Derivatives) reads the watchlist LIST as a bare array and movers as an object;

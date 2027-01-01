@@ -27,6 +27,7 @@
  *   --project=chromium-desktop --project=mobile-portrait --workers=1
  */
 
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
@@ -49,7 +50,7 @@ async function mockBook(page, underlying, strike = 25000) {
   const sym = `${underlying}26DEC${strike}CE`;
   await mockDerivativesApi(page, {
     rows: [optionRow({ symbol: sym, qty: -1, avgCost: 120, ltp: 135 })],
-    items: [{ s: sym, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: underlying, x: '2026-12-31', k: strike }],
+    items: [{ s: sym, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: underlying, x: FUTURE_EXPIRY, k: strike }],
     strategy: { ...defaultStrategy(sym), underlying },
   });
 }

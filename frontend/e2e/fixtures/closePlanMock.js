@@ -1,3 +1,4 @@
+import { FUTURE_EXPIRY } from './futureExpiry.js';
 // Mock GET /api/expiry/close-plan from the mocked position rows, so specs that open
 // the Expiry tab get the legs the backend plan would carry (the tab renders only
 // plan legs, joined to the position rows by leg_key). Rows are tagged in place.
@@ -14,7 +15,7 @@ export async function mockClosePlanFromRows(page, rows) {
     (byExchange[r.exchange] ||= []).push({
       id: r.leg_key, leg_key: r.leg_key, account: r.account, symbol: sym,
       product: r.product || 'NRML', option_type: opt ? opt[1] : 'FUT', strike: r.strike ?? null,
-      underlying: (/^[A-Z]+/.exec(sym) || [''])[0], expiry: '2026-12-31', qty: r.quantity,
+      underlying: (/^[A-Z]+/.exec(sym) || [''])[0], expiry: FUTURE_EXPIRY, qty: r.quantity,
       lots: null, moneyness: 'ITM', depth_pct: 1, pair_id: null, residual_qty: r.quantity,
       needs_close: r.quantity < 0, reason: 'ITM', reason_code: 'itm', order_status: null, order_id: null,
     });
