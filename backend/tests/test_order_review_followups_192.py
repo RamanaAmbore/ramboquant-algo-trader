@@ -147,33 +147,7 @@ async def test_price_only_modify_is_not_blocked_by_a_database_fault():
         assert await lc.modify_refusal("OID1", None, 101.0) is None
 
 
-@pytest.mark.asyncio
-async def test_agent_price_only_modify_is_checked():
-    from backend.api.algo import actions_live
-    broker = MagicMock()
-    refuse = AsyncMock(return_value="Capacity cap breach")
-    with patch("backend.brokers.get_broker", return_value=broker), \
-         patch.object(actions_live, "_al_modify_fetch_order_meta",
-                      AsyncMock(return_value=("NFO", SYM))), \
-         patch.object(actions_live, "_al_modify_write_reject", AsyncMock()), \
-         patch.object(lc, "modify_refusal", refuse), \
-         pytest.raises(ValueError, match="Capacity cap"):
-        await actions_live._action_live_modify_order(
-            None, {}, {"account": ACCT, "broker_order_id": "OID1", "price": 120.0})
-    broker.modify_order.assert_not_called()
-
-
 # ── row sync and HALT on a replaced order ────────────────────────────────────
-
-@pytest.mark.asyncio
-async def test_row_total_after_modifying_a_replaced_order():
-    from backend.api.routes.orders_modify_sync import sync_row_after_modify
-    row = _close_row(status="OPEN", current_limit=10.0)
-    with _db(row, row), \
-         patch.object(chase, "_order_status", return_value={"status": "OPEN", "filled_quantity": 0}):
-        assert await sync_row_after_modify("OID1", quantity=150)
-    assert row.quantity == 600          # 450 filled + 150 resting
-
 
 @pytest.mark.asyncio
 async def test_halt_counts_the_unfilled_quantity_of_a_replaced_order():
@@ -233,9 +207,8 @@ def _chased(**kw):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("new_qty,total", [(100, 100), (80, 80)])
-async def test_replaced_order_with_its_own_fill_is_not_growth_and_keeps_the_total(new_qty, total):
-    from backend.api.routes.orders_modify_sync import sync_row_after_modify
+@pytest.mark.parametrize("new_qty", [100, 80])
+async def test_replaced_order_with_its_own_fill_is_not_growth(new_qty):
     status = {"status": "OPEN", "filled_quantity": 40}
     with patch.object(chase, "_order_status", return_value=status), \
          patch("backend.shared.helpers.settings.get_bool_fresh", AsyncMock(return_value=True)):
@@ -244,20 +217,15 @@ async def test_replaced_order_with_its_own_fill_is_not_growth_and_keeps_the_tota
             await orders._mo_refuse_halt_on_qty_increase("OID1", new_qty)
         with _db(row):
             assert await lc.modify_refusal("OID1", new_qty) is None
-        with _db(row, row):
-            assert await sync_row_after_modify("OID1", quantity=new_qty)
-    assert row.quantity == total
+
 
 
 @pytest.mark.asyncio
-async def test_unread_fill_on_a_replaced_order_refuses_growth_and_keeps_the_row_total():
-    from backend.api.routes.orders_modify_sync import sync_row_after_modify
+async def test_unread_fill_on_a_replaced_order_refuses_growth():
     row = _chased()
     with patch.object(chase, "_order_status", side_effect=RuntimeError("down")):
         assert "not a close" in await _refusal(row, 100, net=60.0)
-        with _db(row, row):
-            await sync_row_after_modify("OID1", quantity=100)
-    assert row.quantity == 100
+
 
 
 @pytest.mark.asyncio

@@ -229,7 +229,8 @@ async def _ch_write_partial_fill_row(
         new_avg_display = float(row.fill_price or 0)
         from backend.api.algo.kill_intent import KILL_INTENT_MARKER, has_kill_intent
         kept = f" · {KILL_INTENT_MARKER}" if has_kill_intent(row) else ""
-        row.detail = (
+        head = "[MODIFY-PENDING] " if "[MODIFY-PENDING]" in str(row.detail) else ""  # #227
+        row.detail = head + (
             f"PARTIAL {new_filled}/{total_qty} @ ₹{new_avg_display:,.2f} "
             f"(chasing residual {int(total_qty) - new_filled})"
         )[:220] + kept

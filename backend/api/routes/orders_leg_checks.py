@@ -161,15 +161,6 @@ def open_sizes(row, new_qty: int | None, resting: int | None = None) -> tuple[in
     return filled, now, max(0, int(new_qty) - (done or 0))
 
 
-def row_total_after(row, new_qty: int, resting: int | None) -> int | None:
-    """The row's total (filled included) after a modify; None: leave it alone."""
-    filled = int(row.filled_quantity or 0)
-    done = _effective_fill(row, filled, resting)
-    if done is None or int(new_qty) <= done:
-        return None
-    return max(0, filled - done) + int(new_qty)
-
-
 def to_contracts(exchange: str, symbol: str, account: str, raw) -> int | None:
     """A broker order quantity in contracts; None while the MCX lot is unknown."""
     from backend.api.algo import chase

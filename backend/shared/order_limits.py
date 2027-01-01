@@ -22,12 +22,12 @@ ALGO_ORDER_FINAL_STATUSES: frozenset[str] = frozenset({"FILLED", "REJECTED"})
 
 # Broker (Kite-style) order-book statuses that mean "done".
 BROKER_TERMINAL_STATUSES: frozenset[str] = frozenset({
-    "COMPLETE", "CANCELLED", "REJECTED", "EXPIRED",
+    "COMPLETE", "CANCELLED", "CANCELLED AMO", "REJECTED", "EXPIRED",
 })
 
 # Broker order-book status -> AlgoOrder status for a finished order (#73).
 BROKER_TO_ALGO_STATUS: dict[str, str] = {
-    "COMPLETE": "FILLED", "CANCELLED": "CANCELLED",
+    "COMPLETE": "FILLED", "CANCELLED": "CANCELLED", "CANCELLED AMO": "CANCELLED",
     "REJECTED": "REJECTED", "EXPIRED": "UNFILLED",
 }
 

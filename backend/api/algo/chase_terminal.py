@@ -151,6 +151,14 @@ def _chase_snapshot_algo_row(row, broker_order_id: str) -> dict:
     }
 
 
+def _is_stale_terminal(row, broker_order_id: str) -> bool:
+    """A detached terminal write for an order this row has since replaced must
+    not close the row while the replacement is live."""
+    superseded = getattr(row, "superseded_broker_order_ids_json", None)
+    return (bool(broker_order_id) and isinstance(superseded, str)
+            and broker_order_id != row.broker_order_id and f'"{broker_order_id}"' in superseded)
+
+
 async def _chase_terminal_update_db(
     algo_order_id: int | None,
     broker_order_id: str,
@@ -200,6 +208,8 @@ async def _chase_terminal_update_db(
                     _c._AlgoOrder.broker_order_id == broker_order_id
                 ).with_for_update()
             )).scalar_one_or_none()
+        if row is not None and _is_stale_terminal(row, broker_order_id):
+            row = None
         if row is not None:
             agent_id = getattr(row, "agent_id", None)
             if _new_status and row.status != _new_status:

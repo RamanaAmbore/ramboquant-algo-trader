@@ -26,7 +26,7 @@ from unittest.mock import MagicMock, AsyncMock, patch
 
 from litestar import Request
 from litestar.exceptions import HTTPException
-
+from backend.tests.agent_order_stubs import replace  # noqa: F401
 
 def _mock_request(is_demo: bool = False):
     req = MagicMock(spec=Request)
@@ -77,7 +77,7 @@ async def test_modify_order_403_on_dev():
 
 
 @pytest.mark.asyncio
-async def test_modify_order_reaches_handler_on_prod():
+async def test_modify_order_reaches_handler_on_prod(replace):
     from backend.api.routes.orders import OrdersController
     from backend.api.schemas import ModifyOrderRequest
 
@@ -98,7 +98,7 @@ async def test_modify_order_reaches_handler_on_prod():
         )
 
     assert result.order_id == "abc123"
-    mock_broker.modify_order.assert_called_once()
+    replace.assert_awaited_once()
 
 
 # ── cancel_order ──────────────────────────────────────────────────────────
@@ -381,7 +381,7 @@ async def test_mcp_modify_live_403_on_dev():
 
 
 @pytest.mark.asyncio
-async def test_mcp_modify_live_reaches_handler_on_prod():
+async def test_mcp_modify_live_reaches_handler_on_prod(replace):
     """The MCP modify mirror's prod path is not accidentally blocked
     either — it must reach the real broker call on prod."""
     from backend.api.routes.lab import _mcp_modify_live
@@ -409,7 +409,7 @@ async def test_mcp_modify_live_reaches_handler_on_prod():
         )
 
     assert res.order_id == "abc123"
-    mock_broker.modify_order.assert_called_once()
+    replace.assert_awaited_once()
     assert audit_calls and audit_calls[0][0] == "ok"
 
 

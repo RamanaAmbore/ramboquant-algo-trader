@@ -41,7 +41,9 @@ async def broker_order(account: str, order_id: str) -> "dict | None":
 
 
 def is_terminal(snap: "dict | None") -> bool:
-    return str((snap or {}).get("status", "")).upper() in BROKER_TERMINAL_STATUSES
+    status = str((snap or {}).get("status", "")).upper()
+    # Kite has variants such as "CANCELLED AMO".
+    return status in BROKER_TERMINAL_STATUSES or status.startswith(("CANCELLED", "CANCELED"))
 
 
 def contracts(exchange: str, symbol: str, account: str, raw) -> int:

@@ -1456,7 +1456,7 @@ async def _action_live_close_position(agent, context: dict, params: dict):
 
 
 from backend.api.algo.actions_live_chase_stop import (  # noqa: E402
-    persist_stopped, stop_account_chases, stop_chase_for_order,
+    own_order_ids, persist_stopped, stop_account_chases, stop_chase_for_order,
 )
 
 # Moved verbatim to actions_live_helpers (re-exported; same objects).
@@ -1469,32 +1469,6 @@ from backend.api.algo.actions_live_helpers import (  # noqa: E402,F401
     _al_agent_close_hold_message,
     _al_resolve_release_timeout_minutes,  # noqa: F401  re-export
 )
-
-
-async def _al_modify_fetch_order_meta(order_id: str) -> "tuple[str | None, str | None]":
-    """Fetch (exchange, tradingsymbol) from the AlgoOrder row for a given
-    broker_order_id.
-
-    Returns (None, None) when the row does not exist or the DB call
-    fails. Single query serves both the pre-existing "fill in a missing
-    `exchange` kwarg for Groww" use (Slice Q) and the new G1
-    lot-multiple / `translate_qty` resolution below — both need the
-    row's own exchange, and the latter additionally needs the symbol to
-    resolve `lot_size`.
-    """
-    try:
-        from sqlalchemy import select as _select
-        from backend.api.database import async_session as _as
-        from backend.api.models import AlgoOrder as _AO
-        async with _as() as _s:
-            _row = (await _s.execute(
-                _select(_AO).where(_AO.broker_order_id == order_id)
-            )).scalar_one_or_none()
-        if _row:
-            return (_row.exchange or None), (_row.symbol or None)
-    except Exception:
-        pass
-    return None, None
 
 
 async def _al_modify_resolve_qty(
@@ -1548,128 +1522,24 @@ async def _al_modify_resolve_qty(
     return broker.translate_qty(exchange, raw_qty, lot_size)
 
 
-async def _al_modify_write_reject(order_id: str, e: Exception) -> None:
-    """Record a modify_order broker failure on the matching AlgoOrder row(s).
-
-    2026-10 audit fix: this used to blindly write status="REJECTED" on
-    every modify_order exception, with no check of the row's CURRENT
-    status first. REJECTED is a FINAL status (see
-    models.ALGO_ORDER_FINAL_STATUSES), and a modify failure (timeout,
-    rate limit, broker-side validation error) does NOT mean the
-    underlying broker order is gone — it may still be resting live and
-    fill later. Writing REJECTED here would permanently block that
-    order's real FILLED postback from ever applying (orders_postback.py's
-    own final-status guard refuses to move a row OUT of a final status),
-    stranding a live fill with no take-profit arm and no FIFO ledger
-    write — a worse outcome than the original bug. So this function now
-    only annotates `detail` for operator visibility and never mutates
-    `status`, and skips rows already in a final status entirely so a
-    genuinely-terminal row's own terminal record is never clobbered.
-
-    Looks up by `broker_order_id` with `.scalars().all()` (the column is
-    indexed but not DB-unique) and locks matching rows via
-    `.with_for_update()` before mutating, consistent with the
-    postback/chase final-status-guard pattern elsewhere in this codebase.
-    """
-    try:
-        from sqlalchemy import select as sql_select
-        from backend.api.database import async_session
-        from backend.api.models import AlgoOrder, ALGO_ORDER_FINAL_STATUSES
-        async with async_session() as s:
-            rows = (await s.execute(
-                sql_select(AlgoOrder)
-                .where(AlgoOrder.broker_order_id == order_id)
-                .with_for_update()
-            )).scalars().all()
-            changed = False
-            for row in rows:
-                if row.status in ALGO_ORDER_FINAL_STATUSES:
-                    logger.warning(
-                        "modify_order failed for broker_order_id=%s but AlgoOrder "
-                        "#%s is already in final status %s — leaving status "
-                        "unchanged, not recording as REJECTED",
-                        order_id, getattr(row, "id", "?"), row.status,
-                    )
-                    continue
-                row.detail = f"modify failed: {e}"[:240]
-                changed = True
-            if changed:
-                await s.commit()
-    except Exception as db_exc:
-        logger.warning(
-            "modify_order failure bookkeeping failed for broker_order_id=%s: %s",
-            order_id, db_exc,
-        )
-
-
 async def _action_live_modify_order(agent, context: dict, params: dict):
     """
-    Modify an open broker order.  Wraps kite.modify_order in run_in_executor.
-    Updates the matching AlgoOrder row on success.
-
-    `broker_order_id` is read first (the `modify_order` params_schema's
-    documented key, `agent_grammar.yaml`), falling back to the legacy
-    `order_id` key — same schema/legacy dual-read pattern as
-    `_al_modify_build_kwargs`'s qty/price/trigger fields below.
-
-    2026-10 fix: quantity used to go straight to `broker.modify_order()`
-    with a comment claiming this was deliberate ("supply Kite qty").
-    `order_fields.yaml` documents `qty` as lots × lot_size (contracts) —
-    an agent author following that documentation on MCX/NCO got an N×
-    oversize modify. Now, whenever a quantity is actually being modified,
-    `_al_modify_resolve_qty` runs the G1 lot-multiple check and
-    `broker.translate_qty` before the quantity reaches the broker — see
-    that function's docstring. Price-only / trigger-only modifies (no
-    quantity key present) are completely unaffected.
+    Modify the agent's own open order: cancel, confirm, new order for what is
+    unfilled (#227, `order_replace`). `broker_order_id` is the schema key,
+    `order_id` the legacy one; quantity is in contracts.
     """
-    import asyncio
-    from backend.brokers import get_broker
-    from backend.api.routes import orders_modify_sync
+    from backend.api.algo.order_replace import replace_order
 
     account  = str(params.get("account") or "")
     order_id = str(params.get("broker_order_id") or params.get("order_id") or "")
     variety  = str(params.get("variety") or "regular")
 
     if not account or not order_id:
-        raise ValueError(f"modify_order: account and order_id are required")
+        raise ValueError("modify_order: account and order_id are required")
 
-    broker = get_broker(account)
-
-    kwargs = _al_modify_build_kwargs(params)
-
-    # Resolve the AlgoOrder row's own exchange/symbol once — used both as
-    # the pre-existing fallback for the broker call's `exchange` kwarg
-    # (Slice Q, so Groww's segment resolver doesn't raise ValueError on
-    # empty exchange) and, new in this fix, for G1 lot-multiple
-    # validation + translate_qty whenever `quantity` is in kwargs.
-    row_exchange, row_symbol = await _al_modify_fetch_order_meta(order_id)
-
-    if "exchange" not in kwargs and row_exchange:
-        kwargs["exchange"] = row_exchange
-
-    contracts = kwargs.get("quantity")  # the row is in contracts, not wire lots
-    try:
-        if "quantity" in kwargs or "price" in kwargs:
-            from backend.api.routes.orders_leg_checks import modify_refusal
-            new_qty = int(kwargs["quantity"]) if "quantity" in kwargs else None
-            if why := await modify_refusal(order_id, new_qty, kwargs.get("price")):
-                raise ValueError(why)
-        if "quantity" in kwargs:
-            exch_for_qty = kwargs.get("exchange") or row_exchange
-            kwargs["quantity"] = await _al_modify_resolve_qty(
-                broker, int(kwargs["quantity"]), exch_for_qty, row_symbol,
-            )
-        await run_order(broker.modify_order, order_id, variety=variety, **kwargs)
-        await orders_modify_sync.sync_row_after_modify(
-            order_id, quantity=contracts, price=kwargs.get("price"))
-    except Exception as e:
-        # Update the AlgoOrder row to REJECTED so the operator can see it.
-        # Covers both a real broker-call failure AND a G1/lot_size
-        # resolution failure above — neither ever reached the broker in
-        # the latter case, but annotating `detail` still gives the
-        # operator visibility into why the modify never happened.
-        await _al_modify_write_reject(order_id, e)
-        raise
+    from backend.brokers import get_broker
+    await replace_order(get_broker(account), account, order_id,
+                        _al_modify_build_kwargs(params), variety, agent=agent)
 
 
 async def _action_live_cancel_order(agent, context: dict, params: dict):
@@ -1683,9 +1553,8 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
     to read ONLY the legacy `order_id` key, so every schema-conformant
     agent silently did nothing (empty order_id -> ValueError on every
     fire). Fixed with the same dual-key read `_action_live_modify_order`
-    already uses for the same field. Also added: the FINAL-status guard
-    (`ALGO_ORDER_FINAL_STATUSES`) + `.with_for_update()` row lock that
-    `_al_modify_write_reject` already applies for modify_order failures —
+    uses for the same field. Also added: the FINAL-status guard
+    (`ALGO_ORDER_FINAL_STATUSES`) + `.with_for_update()` row lock —
     a row already FILLED/REJECTED must never be overwritten to CANCELLED
     by a late/duplicate cancel confirmation.
 
@@ -1719,6 +1588,8 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
         )
 
     broker = get_broker(account)
+    from backend.api.algo.order_replace import require_owner
+    await require_owner(agent, order_id)   # #224: never another agent's or a manual order
 
     # Mark BEFORE the broker call: run_in_executor yields the event loop and
     # a chase poll in that window must already see is_killed()==True. Never
@@ -1763,9 +1634,24 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
     await persist_stopped(stopped, order_id)  # after the write above, which replaces `detail`
 
 
+def _al_cancellable(orders, symbol: "str | None", side: "str | None",
+                    own: "set | None") -> list:
+    """The open orders in scope. `own` limits an agent to its own (#224)."""
+    found = [o for o in (orders or []) if str(o.get("status", "")).upper()
+             in ("OPEN", "TRIGGER PENDING", "AMO REQ RECEIVED")]
+    if symbol:
+        found = [o for o in found if str(o.get("tradingsymbol") or "").upper() == symbol.upper()]
+    if side:
+        found = [o for o in found if str(o.get("transaction_type") or "").upper() == side.upper()]
+    if own is not None:
+        found = [o for o in found if str(o.get("order_id")) in own]
+    return found
+
+
 async def _al_cancel_broker_orders(
     broker, scope_account: str, loop,
     symbol: "str | None" = None, side: "str | None" = None, done: "tuple | None" = None,
+    agent=None,
 ) -> "tuple[int, int]":
     """Cancel open orders for a single broker account, optionally
     narrowed to a specific `symbol`/`side`.
@@ -1804,25 +1690,15 @@ async def _al_cancel_broker_orders(
 
     cancelled = 0
     errors    = 0
-    stopped = await stop_account_chases(acct, symbol, side)
+    own = None   # an agent cancels only its own orders (#224); an operator all
+    if agent is not None:
+        own = await own_order_ids(agent, acct)
+    stopped = await stop_account_chases(acct, symbol, side,
+                                        agent_id=None if agent is None else (getattr(agent, "id", None) or -1))
     sent: list[str] = []  # cancelled order ids, settled by the caller through `done`
     try:
         orders = await run_safety(broker.orders)
-        open_orders = [
-            o for o in (orders or [])
-            if str(o.get("status", "")).upper()
-            in ("OPEN", "TRIGGER PENDING", "AMO REQ RECEIVED")
-        ]
-        if symbol:
-            open_orders = [
-                o for o in open_orders
-                if str(o.get("tradingsymbol") or "").upper() == symbol.upper()
-            ]
-        if side:
-            open_orders = [
-                o for o in open_orders
-                if str(o.get("transaction_type") or "").upper() == side.upper()
-            ]
+        open_orders = _al_cancellable(orders, symbol, side, own)
         for o in open_orders:
             oid     = str(o.get("order_id", ""))
             variety = str(o.get("variety") or "regular")
@@ -1916,6 +1792,7 @@ async def cancel_all_orders_scoped(
     role: "str | None" = None,
     user: "str | None" = None,
     confirm: bool = False,
+    agent=None,
 ) -> "tuple[int, int]":
     """
     Shared implementation of "cancel every open order across all accounts
@@ -1997,7 +1874,7 @@ async def cancel_all_orders_scoped(
         if role_user_accounts is not None and broker.account not in role_user_accounts:
             continue
         cancelled, errors = await _al_cancel_broker_orders(
-            broker, scope_account, loop, symbol=symbol, side=side, done=done,
+            broker, scope_account, loop, symbol=symbol, side=side, done=done, agent=agent,
         )
         total_cancelled += cancelled
         total_errors    += errors
@@ -2027,7 +1904,7 @@ async def _action_live_cancel_all_orders(agent, context: dict, params: dict):
 
     total_cancelled, total_errors = await cancel_all_orders_scoped(
         scope=scope, account=scope_account, symbol=symbol, side=side,
-        role=role, user=user, confirm=True,
+        role=role, user=user, confirm=True, agent=agent,
     )
 
     logger.info(f"[LIVE] cancel_all_orders complete: {total_cancelled} cancelled, "

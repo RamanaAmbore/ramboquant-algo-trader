@@ -10,6 +10,18 @@ from litestar.exceptions import HTTPException
 from backend.api.algo import chase
 from backend.api.routes import orders_helpers
 from backend.api.schemas import BasketGroup, BasketLeg, BasketOrderRequest
+from backend.api.algo.order_replace import require_owner as _REAL_REQUIRE_OWNER
+
+
+@pytest.fixture(autouse=True)
+def _agent_owns_every_order():
+    """#224 ownership is covered in test_takeover_and_replace_224_227."""
+    class _All(set):
+        def __contains__(self, item):
+            return True
+    with patch("backend.api.algo.order_replace.require_owner", AsyncMock()), \
+         patch("backend.api.algo.actions_live.own_order_ids", AsyncMock(return_value=_All())):
+        yield
 
 ACCT, SYM, LOT = "TEST001", "NIFTY25APRFUT", 75
 
@@ -183,24 +195,6 @@ def _row(i, oid="B1", sym=SYM, side="SELL"):
 
 
 @pytest.mark.asyncio
-async def test_agent_modify_syncs_the_row_in_contracts():
-    from backend.api.algo import actions_live
-    broker = MagicMock()
-    broker.translate_qty = MagicMock(return_value=2)  # MCX: lots on the wire
-    sync = AsyncMock(return_value=True)
-    with patch("backend.brokers.get_broker", return_value=broker), \
-         patch.object(actions_live, "_al_modify_fetch_order_meta",
-                      AsyncMock(return_value=("MCX", "CRUDEOIL26JANFUT"))), \
-         patch("backend.brokers.adapters.kite.get_lot_size", AsyncMock(return_value=100)), \
-         patch("backend.api.routes.orders_modify_sync.sync_row_after_modify", sync):
-        await actions_live._action_live_modify_order(
-            MagicMock(), {}, {"account": ACCT, "order_id": "B1",
-                              "new_qty": 200, "new_price": 5.0})
-    assert broker.modify_order.call_args.kwargs["quantity"] == 2
-    sync.assert_awaited_once_with("B1", quantity=200, price=5.0)
-
-
-@pytest.mark.asyncio
 async def test_agent_cancel_stops_the_whole_chase_before_the_broker_call():
     from backend.api.algo.actions_live import _action_live_cancel_order
     seen = []
@@ -214,13 +208,15 @@ async def test_agent_cancel_stops_the_whole_chase_before_the_broker_call():
 
 
 @pytest.mark.asyncio
-async def test_agent_cancel_still_reaches_the_broker_when_the_database_is_down():
+async def test_agent_cancel_is_refused_when_ownership_cannot_be_read():
     from backend.api.algo.actions_live import _action_live_cancel_order
     broker = MagicMock()
     with patch("backend.brokers.get_broker", return_value=broker), \
-         patch("backend.api.database.async_session", side_effect=RuntimeError("db")):
+         patch("backend.api.algo.order_replace.require_owner", _REAL_REQUIRE_OWNER), \
+         patch("backend.api.database.async_session", side_effect=RuntimeError("db")), \
+         pytest.raises(RuntimeError, match="db"):
         await _action_live_cancel_order(MagicMock(), {}, {"account": ACCT, "order_id": "B1"})
-    broker.cancel_order.assert_called_once()
+    broker.cancel_order.assert_not_called()
 
 
 @pytest.mark.asyncio

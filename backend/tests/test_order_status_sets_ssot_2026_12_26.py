@@ -5,8 +5,9 @@ from backend.api.algo import chase
 
 
 def test_values_unchanged():
-    assert ol.BROKER_TERMINAL_STATUSES == {"COMPLETE", "CANCELLED", "REJECTED", "EXPIRED"}
+    assert ol.BROKER_TERMINAL_STATUSES == {"COMPLETE", "CANCELLED", "CANCELLED AMO", "REJECTED", "EXPIRED"}
     assert ol.BROKER_TO_ALGO_STATUS == {"COMPLETE": "FILLED", "CANCELLED": "CANCELLED",
+                                        "CANCELLED AMO": "CANCELLED",
                                         "REJECTED": "REJECTED", "EXPIRED": "UNFILLED"}
     assert ol.ALGO_ORDER_FINAL_STATUSES == {"FILLED", "REJECTED"}
 

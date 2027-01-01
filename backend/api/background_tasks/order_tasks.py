@@ -1008,6 +1008,8 @@ async def recover_live_chases() -> None:
     from backend.shared.helpers.utils import is_prod_branch
     from backend.shared.helpers.settings import get_bool_fresh
 
+    from backend.api.algo.order_replace import alert_interrupted_modifies
+    await alert_interrupted_modifies(async_session)
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=120)
     try:
         async with async_session() as _s:

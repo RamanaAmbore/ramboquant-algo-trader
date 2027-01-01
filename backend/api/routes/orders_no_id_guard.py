@@ -16,6 +16,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger("backend.api.routes.orders")
 
 NO_ID_GRACE_S = 180
+REPLACEMENT_UNCONFIRMED = "replacement unconfirmed"
 _DEFERRED_MARKERS = ("[HALT] TP arm deferred", "[HALT] TP retry claimed")
 
 
@@ -25,6 +26,8 @@ def no_id_row_must_wait(r) -> bool:
     if any(m in detail for m in _DEFERRED_MARKERS):
         return True
     ts = getattr(r, "created_at", None)
+    if REPLACEMENT_UNCONFIRMED in detail:   # #227: placed just now, on an older row
+        ts = getattr(r, "updated_at", None) or ts
     if ts is None:
         return False
     if ts.tzinfo is None:
@@ -84,8 +87,9 @@ async def find_order_id_by_tag(r) -> "tuple[bool, str | None]":
     basket_tag = getattr(r, "basket_tag", None)
     unsure = False  # a shared basket tag, or our tag on another leg
     for o in (getattr(resp, "rows", None) or []):
-        if not getattr(o, "order_id", ""):
-            continue
+        replaced = str(getattr(r, "superseded_broker_order_ids_json", None) or "")
+        if not getattr(o, "order_id", "") or f'"{o.order_id}"' in replaced:
+            continue   # a replaced order carries the same tag; never adopt it
         this_leg = (str(getattr(o, "tradingsymbol", "")) == str(r.symbol)
                     and str(getattr(o, "transaction_type", "")).upper()
                     == str(r.transaction_type).upper())

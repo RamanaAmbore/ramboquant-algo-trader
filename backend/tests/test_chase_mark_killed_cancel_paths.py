@@ -35,7 +35,7 @@ from backend.api.algo.chase import (
     _ch_poll_handle_cancelled,
     is_killed,
 )
-
+from backend.tests.agent_order_stubs import agent_owns_every_order  # noqa: F401
 pytestmark = pytest.mark.asyncio
 
 

@@ -25,6 +25,17 @@ from types import SimpleNamespace
 import pytest
 
 from backend.brokers.priority import is_order_priority
+from unittest.mock import AsyncMock, patch
+
+@pytest.fixture(autouse=True)
+def _agent_owns_every_order():
+    """#224 ownership is covered in test_takeover_and_replace_224_227."""
+    class _All(set):
+        def __contains__(self, item):
+            return True
+    with patch("backend.api.algo.order_replace.require_owner", AsyncMock()), \
+         patch("backend.api.algo.actions_live.own_order_ids", AsyncMock(return_value=_All())):
+        yield
 
 
 class StubBroker:
@@ -251,77 +262,8 @@ async def test_tp_arm_broker_error_is_absorbed_as_failed(monkeypatch, patch_db, 
 # Modify order route (routes/orders.py:OrdersController.modify_order)
 # ---------------------------------------------------------------------------
 
-def _modify_route_setup(monkeypatch, broker, *, order_meta=("NFO", "NIFTY26JAN24000CE")):
-    from backend.api.routes import orders as orders_mod
-    from backend.api.algo import actions_live
-
-    monkeypatch.setattr(orders_mod, "is_admin_request", lambda request: True)
-    monkeypatch.setattr(orders_mod, "_refuse_broker_mutation_on_dev", lambda what: None)
-    monkeypatch.setattr(orders_mod, "_broker_for", lambda acct: broker)
-
-    async def _meta(order_id):
-        return order_meta
-
-    monkeypatch.setattr(actions_live, "_al_modify_fetch_order_meta", _meta)
-
-    async def _sync(*args, **kwargs):
-        return None
-
-    monkeypatch.setattr(
-        "backend.api.routes.orders_modify_sync.sync_row_after_modify", _sync)
-
-
 def _request():
     return SimpleNamespace(state=SimpleNamespace(is_demo=False))
-
-
-@pytest.mark.asyncio
-async def test_modify_route_sends_translated_args_and_returns_order_id(
-    monkeypatch, patch_db, patch_lot,
-):
-    from backend.api.routes.orders import OrdersController
-    from backend.api.schemas import ModifyOrderRequest
-
-    b = StubBroker(order_id="OID-9")
-    _modify_route_setup(monkeypatch, b)
-    patch_db()
-
-    data = ModifyOrderRequest(account="ACC1", variety="regular", quantity=50, price=101.0)
-    resp = await OrdersController.modify_order.fn(None, "OID-9", data, _request())
-
-    assert resp.order_id == "OID-9", f"expected order id OID-9 back but got {resp.order_id!r}"
-    calls = b.calls_named("modify_order")
-    assert len(calls) == 1, f"expected one modify_order call but got {len(calls)}"
-    _, args, kwargs, high = calls[0]
-    assert args == ("OID-9",), f"order id must stay the first positional arg, got {args}"
-    assert kwargs == {"variety": "regular", "quantity": 50, "price": 101.0}, (
-        f"modify_order kwargs changed by the wrap: {kwargs}"
-    )
-    assert high is True, "modify must run at order priority"
-    _assert_caller_not_high()
-
-
-@pytest.mark.asyncio
-async def test_modify_route_broker_error_becomes_400(monkeypatch, patch_db, patch_lot):
-    from backend.api.routes.orders import OrdersController
-    from backend.api.schemas import ModifyOrderRequest
-
-    b = StubBroker(raises={"modify_order": RuntimeError("price out of band")})
-    _modify_route_setup(monkeypatch, b)
-    patch_db()
-
-    data = ModifyOrderRequest(account="ACC1", variety="regular", price=101.0)
-    with pytest.raises(Exception) as ei:
-        await OrdersController.modify_order.fn(None, "OID-9", data, _request())
-
-    exc = ei.value
-    status = getattr(exc, "status_code", None)
-    assert status == 400, f"expected HTTP 400 but got {status} ({type(exc).__name__})"
-    assert "price out of band" in str(getattr(exc, "detail", exc)), (
-        f"broker error text must reach the caller, got {exc!r}"
-    )
-    assert b.calls_named("modify_order")[0][3] is True
-    _assert_caller_not_high()
 
 
 # ---------------------------------------------------------------------------
@@ -444,70 +386,6 @@ async def test_kill_live_broker_error_is_returned_as_text(monkeypatch):
 # ---------------------------------------------------------------------------
 # Agent modify / cancel (algo/actions_live.py)
 # ---------------------------------------------------------------------------
-
-@pytest.mark.asyncio
-async def test_agent_modify_sends_translated_qty_and_priority(monkeypatch, patch_db, patch_lot):
-    from backend.api.algo import actions_live
-
-    b = StubBroker()
-    monkeypatch.setattr("backend.brokers.get_broker", lambda acct: b)
-
-    async def _meta(order_id):
-        return ("NFO", "NIFTY26JAN24000CE")
-
-    rejects = []
-
-    async def _reject(order_id, e):
-        rejects.append((order_id, e))
-
-    monkeypatch.setattr(actions_live, "_al_modify_fetch_order_meta", _meta)
-    monkeypatch.setattr(actions_live, "_al_modify_write_reject", _reject)
-
-    await actions_live._action_live_modify_order(
-        None, {},
-        {"account": "ACC1", "broker_order_id": "AG-5", "variety": "regular",
-         "new_price": 99.5, "new_qty": 50},
-    )
-
-    calls = b.calls_named("modify_order")
-    assert len(calls) == 1, f"expected one modify_order call but got {len(calls)}"
-    _, args, kwargs, high = calls[0]
-    assert args == ("AG-5",), f"unexpected positional args {args}"
-    assert kwargs == {"variety": "regular", "price": 99.5, "quantity": 50, "exchange": "NFO"}, (
-        f"agent modify kwargs changed by the wrap: {kwargs}"
-    )
-    assert high is True, "agent modify must run at order priority"
-    assert rejects == [], "a successful modify must not write a reject"
-    _assert_caller_not_high()
-
-
-@pytest.mark.asyncio
-async def test_agent_modify_error_is_recorded_and_reraised(monkeypatch, patch_lot):
-    from backend.api.algo import actions_live
-
-    b = StubBroker(raises={"modify_order": RuntimeError("broker timeout")})
-    monkeypatch.setattr("backend.brokers.get_broker", lambda acct: b)
-
-    async def _meta(order_id):
-        return ("NFO", "NIFTY26JAN24000CE")
-
-    rejects = []
-
-    async def _reject(order_id, e):
-        rejects.append((order_id, str(e)))
-
-    monkeypatch.setattr(actions_live, "_al_modify_fetch_order_meta", _meta)
-    monkeypatch.setattr(actions_live, "_al_modify_write_reject", _reject)
-
-    with pytest.raises(RuntimeError, match="^broker timeout$"):
-        await actions_live._action_live_modify_order(
-            None, {},
-            {"account": "ACC1", "broker_order_id": "AG-5", "new_price": 99.5},
-        )
-
-    assert rejects == [("AG-5", "broker timeout")], f"reject record wrong: {rejects}"
-    _assert_caller_not_high()
-
 
 @pytest.mark.asyncio
 async def test_agent_cancel_marks_killed_cancels_at_priority_and_marks_cancelled(

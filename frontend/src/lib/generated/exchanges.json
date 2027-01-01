@@ -53,6 +53,7 @@
   "order_status": {
     "terminal": [
       "CANCELLED",
+      "CANCELLED AMO",
       "CANCEL_FAILED",
       "COMPLETE",
       "EXPIRED",

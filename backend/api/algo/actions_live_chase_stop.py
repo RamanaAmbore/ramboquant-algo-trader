@@ -106,14 +106,16 @@ def stop_running_chase(algo_id) -> bool:
 
 
 async def stop_account_chases(account: str, symbol: "str | None" = None,
-                              side: "str | None" = None) -> "list[int]":
+                              side: "str | None" = None,
+                              agent_id: "int | None" = None) -> "list[int]":
     """Every running chase in scope, including one between two broker orders.
     Returns the row ids stopped."""
     from backend.api.algo.chase import is_chase_active, mark_order_killed
     from backend.api.models import AlgoOrder
     stopped = []
+    mine = [] if agent_id is None else [AlgoOrder.agent_id == agent_id]
     for row in await _rows(AlgoOrder.account == account, AlgoOrder.mode == "live",
-                           AlgoOrder.status.in_(("OPEN", "CANCEL_FAILED"))):
+                           AlgoOrder.status.in_(("OPEN", "CANCEL_FAILED")), *mine):
         if symbol and str(row.symbol or "").upper() != symbol.upper():
             continue
         if side and str(row.transaction_type or "").upper() != side.upper():
@@ -122,3 +124,14 @@ async def stop_account_chases(account: str, symbol: "str | None" = None,
             mark_order_killed(row.id)
             stopped.append(row.id)
     return stopped
+
+
+async def own_order_ids(agent, account: str) -> "set[str]":
+    """Broker order ids of the agent's working orders on the account (#224)."""
+    from backend.api.models import AlgoOrder
+    if getattr(agent, "id", None) is None:
+        return set()
+    rows = await _rows(AlgoOrder.account == account, AlgoOrder.agent_id == agent.id,
+                       AlgoOrder.mode == "live",
+                       AlgoOrder.status.in_(("OPEN", "CANCEL_FAILED")))
+    return {str(r.broker_order_id) for r in rows if r.broker_order_id}

@@ -18,6 +18,16 @@ from backend.tests.test_order_path_gaps_192 import (
     _clean_registries,  # noqa: F401 - autouse fixture
 )
 
+@pytest.fixture(autouse=True)
+def _agent_owns_every_order():
+    """#224 ownership is covered in test_takeover_and_replace_224_227."""
+    class _All(set):
+        def __contains__(self, item):
+            return True
+    with patch("backend.api.algo.order_replace.require_owner", AsyncMock()), \
+         patch("backend.api.algo.actions_live.own_order_ids", AsyncMock(return_value=_All())):
+        yield
+
 ACCT = "TEST001"
 
 

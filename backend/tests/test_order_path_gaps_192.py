@@ -298,20 +298,16 @@ async def test_manual_modify_route_refuses_before_the_broker():
 
 
 @pytest.mark.asyncio
-async def test_agent_modify_refuses_before_the_broker():
+async def test_agent_modify_passes_the_edit_to_the_replace_path():
     from backend.api.algo import actions_live
-    broker = MagicMock()
-    with patch("backend.brokers.get_broker", return_value=broker), \
-         patch.object(actions_live, "_al_modify_fetch_order_meta",
-                      AsyncMock(return_value=("NFO", SYM))), \
-         patch.object(actions_live, "_al_modify_write_reject", AsyncMock()) as note, \
-         patch("backend.api.routes.orders_leg_checks.modify_refusal",
-               AsyncMock(return_value="6 lots exceeds the cap")), \
-         pytest.raises(ValueError, match="6 lots"):
+    replace = AsyncMock()
+    agent = SimpleNamespace(id=7, slug="a")
+    with patch("backend.brokers.get_broker", return_value=MagicMock()), \
+         patch("backend.api.algo.order_replace.replace_order", replace):
         await actions_live._action_live_modify_order(
-            None, {}, {"account": ACCT, "broker_order_id": "OID1", "new_qty": 450})
-    broker.modify_order.assert_not_called()
-    note.assert_awaited_once()
+            agent, {}, {"account": ACCT, "broker_order_id": "OID1", "new_qty": 450})
+    assert replace.await_args.args[2:] == ("OID1", {"quantity": 450}, "regular")
+    assert replace.await_args.kwargs == {"agent": agent}
 
 
 # ── manual cancel of an order id the chase already replaced ──────────────────

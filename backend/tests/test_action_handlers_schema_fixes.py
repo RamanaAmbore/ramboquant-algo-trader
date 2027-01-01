@@ -1,8 +1,7 @@
 """
 Tests for the 2026-10 audit fixes to action handlers in
 backend/api/algo/actions_live.py that didn't honor their own declared
-params_schema (backend/config/grammars/agent_grammar.yaml) — all three
-are variants of the same root-cause class, now reachable via the CLI's
+params_schema (backend/config/grammars/agent_grammar.yaml) — all three are variants of the same root-cause class, now reachable via the CLI's
 DO/$row fan-out mechanism with real financial risk:
 
   1. close_position — used to hard-default side="SELL" unconditionally
@@ -29,7 +28,7 @@ for close_position tests — it's an internal verified-intent helper
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
+from backend.tests.agent_order_stubs import agent_owns_every_order  # noqa: F401
 
 # ---------------------------------------------------------------------------
 # Shared helpers

@@ -14,6 +14,16 @@ from backend.api.algo import chase
 from backend.api.database import Base
 from backend.api.models import AlgoOrder, Strategy, StrategyLot
 
+@pytest.fixture(autouse=True)
+def _agent_owns_every_order():
+    """#224 ownership is covered in test_takeover_and_replace_224_227."""
+    class _All(set):
+        def __contains__(self, item):
+            return True
+    with patch("backend.api.algo.order_replace.require_owner", AsyncMock()), \
+         patch("backend.api.algo.actions_live.own_order_ids", AsyncMock(return_value=_All())):
+        yield
+
 
 def _parents(tables):
     """Tables the three under test point at (Postgres enforces foreign keys)."""

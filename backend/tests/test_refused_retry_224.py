@@ -20,6 +20,16 @@ from backend.tests.test_position_busy_224 import (  # noqa: F401  (fixtures)
     ACCT, SYM, _broker_side, _chase_ok, _row, _rows, db, quiet,
 )
 
+@pytest.fixture(autouse=True)
+def _agent_owns_every_order():
+    """#224 ownership is covered in test_takeover_and_replace_224_227."""
+    class _All(set):
+        def __contains__(self, item):
+            return True
+    with patch("backend.api.algo.order_replace.require_owner", AsyncMock()), \
+         patch("backend.api.algo.actions_live.own_order_ids", AsyncMock(return_value=_All())):
+        yield
+
 pytestmark = pytest.mark.asyncio
 
 OTHER = "NIFTY27JAN24000PE"

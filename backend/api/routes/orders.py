@@ -874,24 +874,9 @@ async def _mo_refuse_halt_on_qty_increase(order_id: str, new_quantity: int) -> N
     row is never subject to this prod kill switch, regardless of
     quantity direction.
 
-    Fails OPEN on a DB lookup failure or an unresolvable/missing row —
-    same convention as `cancel_order`'s own inline exchange lookup
-    elsewhere in this file, and `_al_modify_fetch_order_meta`'s own
-    docstring ("Returns (None, None) when the row does not exist or the
-    DB call fails"). Safe in practice: whenever a quantity is present,
-    `_al_modify_resolve_qty` (called later in `modify_order`) already
-    fails CLOSED on an unresolvable exchange/symbol for the SAME row —
-    a genuinely down DB still blocks the modify overall, just via that
-    existing message rather than this one.
-
-    Deliberately a SEPARATE query from `_al_modify_fetch_order_meta`
-    (not a shared/extended helper) — several existing tests
-    (`test_modify_order_route_mcx_qty.py`,
-    `test_actions_live_modify_qty_translate.py`) patch that function
-    and assert it returns a 2-tuple `(exchange, symbol)`; widening its
-    return shape would break those mocks for no benefit, since this
-    check needs different fields (`quantity`, `mode`) for a different
-    purpose (HALT gating, not lot-size translation).
+    Fails OPEN on a DB lookup failure or an unresolvable/missing row. The
+    modify itself still fails closed: `order_replace` refuses when the broker
+    order or the quantity cannot be resolved.
     """
     try:
         from sqlalchemy import select as _sel
@@ -2177,36 +2162,19 @@ class OrdersController(Controller):
                 raise HTTPException(status_code=400, detail=why)
         broker = _broker_for(data.account)
         masked = mask_account(data.account)
-        # 2026-10 fix: ModifyOrderRequest carries no exchange/tradingsymbol,
-        # so this used to send `quantity` straight to broker.modify_order()
-        # unconverted — the same "qty vs lot_size" trap as the agent
-        # modify_order path (see actions_live.py:_al_modify_resolve_qty's
-        # docstring). Resolve the order's own exchange/symbol from its
-        # AlgoOrder row and reuse the exact same G1 lot-multiple check +
-        # broker.translate_qty() call the agent path already uses, instead
-        # of duplicating that logic here.
-        from backend.api.algo.actions_live import (
-            _al_modify_fetch_order_meta, _al_modify_resolve_qty,
-        )
-        kwargs = {k: v for k, v in {
+        changes = {k: v for k, v in {
             "quantity":      data.quantity,
             "price":         data.price,
             "order_type":    data.order_type,
             "trigger_price": data.trigger_price,
             "validity":      data.validity,
         }.items() if v is not None}
-        try:
-            if "quantity" in kwargs:
-                row_exchange, row_symbol = await _al_modify_fetch_order_meta(order_id)
-                kwargs["quantity"] = await _al_modify_resolve_qty(
-                    broker, int(kwargs["quantity"]), row_exchange, row_symbol,
-                )
-            await order_to_thread(broker.modify_order, order_id, variety=data.variety, **kwargs)
-            from backend.api.routes.orders_modify_sync import sync_row_after_modify
-            await sync_row_after_modify(order_id, quantity=data.quantity, price=data.price)
+        try:  # #227: cancel, confirm, new order for what is unfilled
+            from backend.api.algo.order_replace import replace_order
+            new_id = await replace_order(broker, data.account, order_id, changes, data.variety)
             invalidate("orders")
-            logger.info(f"Order modified: {order_id} [{masked}]")
-            return ModifyOrderResponse(order_id=order_id)
+            logger.info(f"Order modified: {order_id} -> {new_id} [{masked}]")
+            return ModifyOrderResponse(order_id=new_id)
         except Exception as e:
             logger.error(f"Modify order failed [{masked}] {order_id}: {e}")
             raise HTTPException(status_code=400, detail=str(e))

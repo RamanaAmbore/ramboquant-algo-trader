@@ -41,6 +41,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from litestar.exceptions import HTTPException
 
+@pytest.fixture(autouse=True)
+def replace():
+    """#227: the route and agent modify go through cancel plus new order."""
+    with patch("backend.api.algo.order_replace.replace_order",
+               AsyncMock(side_effect=lambda broker, account, order_id, *a, **k: order_id)) as m:
+        yield m
+
 pytestmark = pytest.mark.asyncio
 
 
@@ -108,7 +115,7 @@ class TestModifyOrderHaltGateIntegration:
         assert "halt" in str(exc_info.value.detail).lower()
         mock_broker_for.assert_not_called()
 
-    async def test_quantity_increase_live_halt_off_unchanged_regression(self):
+    async def test_quantity_increase_live_halt_off_unchanged_regression(self, replace):
         from backend.api.routes.orders import OrdersController
         from backend.api.schemas import ModifyOrderRequest
 
@@ -124,19 +131,15 @@ class TestModifyOrderHaltGateIntegration:
              patch("backend.api.database.async_session",
                    _mock_session_yielding(_live_row(quantity=50, mode="live"))), \
              patch("backend.shared.helpers.settings.get_bool_fresh",
-                   new=AsyncMock(return_value=False)), \
-             patch("backend.api.algo.actions_live._al_modify_fetch_order_meta",
-                   new=AsyncMock(return_value=("NFO", "NIFTY24APR25000CE"))), \
-             patch("backend.api.algo.actions_live._al_modify_resolve_qty",
-                   new=AsyncMock(return_value=100)):
+                   new=AsyncMock(return_value=False)):
             result = await OrdersController.modify_order.fn(
                 ctrl, order_id="BRK-701", data=data, request=_mock_request(),
             )
 
         assert result.order_id == "BRK-701"
-        broker.modify_order.assert_called_once()
+        replace.assert_awaited_once()
 
-    async def test_quantity_decrease_live_halt_on_still_succeeds(self):
+    async def test_quantity_decrease_live_halt_on_still_succeeds(self, replace):
         """Critical scoping proof: a resize-DOWN is risk-reducing and
         must NOT be gated even while HALT is on."""
         from backend.api.routes.orders import OrdersController
@@ -154,21 +157,17 @@ class TestModifyOrderHaltGateIntegration:
              patch("backend.api.routes.orders.invalidate"), \
              patch("backend.api.database.async_session",
                    _mock_session_yielding(_live_row(quantity=50, mode="live"))), \
-             patch("backend.shared.helpers.settings.get_bool_fresh", mock_halt), \
-             patch("backend.api.algo.actions_live._al_modify_fetch_order_meta",
-                   new=AsyncMock(return_value=("NFO", "NIFTY24APR25000CE"))), \
-             patch("backend.api.algo.actions_live._al_modify_resolve_qty",
-                   new=AsyncMock(return_value=25)):
+             patch("backend.shared.helpers.settings.get_bool_fresh", mock_halt):
             result = await OrdersController.modify_order.fn(
                 ctrl, order_id="BRK-701", data=data, request=_mock_request(),
             )
 
         assert result.order_id == "BRK-701"
-        broker.modify_order.assert_called_once()
+        replace.assert_awaited_once()
         # Never even consulted the HALT flag for a decrease.
         mock_halt.assert_not_awaited()
 
-    async def test_price_only_modify_halt_on_not_gated(self):
+    async def test_price_only_modify_halt_on_not_gated(self, replace):
         """A price-only modify (no `quantity` key at all) must never
         invoke the new halt helper — the gate is quantity-scoped."""
         from backend.api.routes.orders import OrdersController
@@ -184,20 +183,14 @@ class TestModifyOrderHaltGateIntegration:
              patch("backend.api.routes.orders.is_prod_branch", return_value=True), \
              patch("backend.api.routes.orders._broker_for", return_value=broker), \
              patch("backend.api.routes.orders.invalidate"), \
-             patch("backend.api.routes.orders._mo_refuse_halt_on_qty_increase", mock_gate), \
-             patch("backend.api.algo.actions_live._al_modify_fetch_order_meta",
-                   new=AsyncMock()), \
-             patch("backend.api.algo.actions_live._al_modify_resolve_qty",
-                   new=AsyncMock()):
+             patch("backend.api.routes.orders._mo_refuse_halt_on_qty_increase", mock_gate):
             result = await OrdersController.modify_order.fn(
                 ctrl, order_id="BRK-701", data=data, request=_mock_request(),
             )
 
         assert result.order_id == "BRK-701"
         mock_gate.assert_not_awaited()
-        broker.modify_order.assert_called_once_with(
-            "BRK-701", variety="regular", price=123.45,
-        )
+        assert replace.await_args.args[2:] == ("BRK-701", {"price": 123.45}, "regular")
 
     async def test_dev_lockdown_still_refuses_live_modify_before_halt_check(self):
         """Pre-existing dev-lockdown guard is unaffected by this change,
@@ -223,45 +216,7 @@ class TestModifyOrderHaltGateIntegration:
         mock_gate.assert_not_awaited()
         mock_broker_for.assert_not_called()
 
-    async def test_unresolvable_row_still_blocked_overall_via_downstream_qty_resolution(self):
-        """`_mo_refuse_halt_on_qty_increase` fails OPEN on a missing/
-        unresolvable row (see its own docstring), but the route as a
-        WHOLE must still refuse the request — `_al_modify_fetch_order_meta`
-        / `_al_modify_resolve_qty` (deliberately left unpatched here) fail
-        CLOSED on the identical unresolvable row, so a down/empty DB
-        never lets a quantity-bearing modify silently reach the broker.
-        This is the fail-open-coupling proof: nothing is patched below
-        the dev-lockdown guard except the DB session itself."""
-        from backend.api.routes.orders import OrdersController
-        from backend.api.schemas import ModifyOrderRequest
-
-        broker = MagicMock()
-        broker.modify_order = MagicMock()
-        data = ModifyOrderRequest(account="ZG0790", quantity=100)
-        ctrl = _make_ctrl()
-
-        with patch("backend.api.routes.orders.is_admin_request", return_value=True), \
-             patch("backend.api.routes.orders.is_prod_branch", return_value=True), \
-             patch("backend.api.routes.orders._broker_for", return_value=broker), \
-             patch("backend.api.database.async_session",
-                   _mock_session_yielding(None)), \
-             patch("backend.shared.helpers.settings.get_bool_fresh",
-                   new=AsyncMock(return_value=True)):
-            with pytest.raises(HTTPException) as exc_info:
-                await OrdersController.modify_order.fn(
-                    ctrl, order_id="BRK-701", data=data, request=_mock_request(),
-                )
-
-        # The dedicated halt helper fails OPEN on a missing row (proven
-        # in TestMoRefuseHaltOnQtyIncrease::test_missing_row_returns_without_raising),
-        # but the route as a whole still refuses — `_al_modify_fetch_order_meta`
-        # / `_al_modify_resolve_qty` (deliberately left unpatched here)
-        # fail CLOSED on the same unresolvable row, so `broker.modify_order`
-        # is never reached either way.
-        assert exc_info.value.status_code == 400
-        broker.modify_order.assert_not_called()
-
-    async def test_non_live_mode_row_never_gated_by_halt(self):
+    async def test_non_live_mode_row_never_gated_by_halt(self, replace):
         """A `mode='paper'` AlgoOrder row is never subject to HALT,
         regardless of quantity direction — confirms correct scoping."""
         from backend.api.routes.orders import OrdersController
@@ -279,17 +234,13 @@ class TestModifyOrderHaltGateIntegration:
              patch("backend.api.routes.orders.invalidate"), \
              patch("backend.api.database.async_session",
                    _mock_session_yielding(_live_row(quantity=50, mode="paper"))), \
-             patch("backend.shared.helpers.settings.get_bool_fresh", mock_halt), \
-             patch("backend.api.algo.actions_live._al_modify_fetch_order_meta",
-                   new=AsyncMock(return_value=("NFO", "NIFTY24APR25000CE"))), \
-             patch("backend.api.algo.actions_live._al_modify_resolve_qty",
-                   new=AsyncMock(return_value=100)):
+             patch("backend.shared.helpers.settings.get_bool_fresh", mock_halt):
             result = await OrdersController.modify_order.fn(
                 ctrl, order_id="BRK-701", data=data, request=_mock_request(),
             )
 
         assert result.order_id == "BRK-701"
-        broker.modify_order.assert_called_once()
+        replace.assert_awaited_once()
         mock_halt.assert_not_awaited()
 
 
@@ -334,7 +285,7 @@ class TestMcpModifyOrderHaltGate:
         mock_broker_for.assert_not_called()
         assert audit_calls and audit_calls[0][0] == "error"
 
-    async def test_mcp_modify_live_decrease_halt_on_not_gated(self):
+    async def test_mcp_modify_live_decrease_halt_on_not_gated(self, replace):
         """A resize-DOWN via MCP's live modify stays allowed even while
         HALT is on, mirroring the direct-route behaviour."""
         from backend.api.routes.lab import _mcp_modify_live
@@ -359,18 +310,14 @@ class TestMcpModifyOrderHaltGate:
              patch("backend.api.database.async_session",
                    _mock_session_yielding(_live_row(quantity=50, mode="live"))), \
              patch("backend.shared.helpers.settings.get_bool_fresh",
-                   new=AsyncMock(return_value=True)), \
-             patch("backend.api.algo.actions_live._al_modify_fetch_order_meta",
-                   new=AsyncMock(return_value=("NFO", "NIFTY24APR25000CE"))), \
-             patch("backend.api.algo.actions_live._al_modify_resolve_qty",
-                   new=AsyncMock(return_value=25)):
+                   new=AsyncMock(return_value=True)):
             res = await _mcp_modify_live(
                 "BRK-701", 25, data, "ZG0790", "qty=25", "req-1", 1,
                 _audit, _mock_request(),
             )
 
         assert res.order_id == "BRK-701"
-        broker.modify_order.assert_called_once()
+        replace.assert_awaited_once()
         assert audit_calls and audit_calls[0][0] == "ok"
 
 
@@ -449,8 +396,7 @@ class TestMoRefuseHaltOnQtyIncrease:
     async def test_missing_row_returns_without_raising(self):
         """Fails OPEN when the order_id can't be resolved to a row at
         all — a genuinely unresolvable row defers to the downstream
-        broker call / qty-translation path, same convention as
-        `_al_modify_fetch_order_meta`."""
+        replace path."""
         from backend.api.routes.orders import _mo_refuse_halt_on_qty_increase
 
         mock_halt = AsyncMock(return_value=True)
