@@ -1118,7 +1118,7 @@ from backend.api.algo.expiry_close_agent_spec import EXPIRY_CLOSE_CYCLES_AGENT  
 BUILTIN_AGENTS.append(EXPIRY_CLOSE_CYCLES_AGENT)  # replaces the four agents above (kept, set inactive)
 
 
-# ── Exit-rule agent: auto-close a short option at 90% of premium
+# ── Exit-rule agent: auto-close a short option at 75% of premium
 #    captured (Sprint 4 / final sprint of the auto-close-short-option
 #    plan) ────────────────────────────────────────────────────────────
 #
@@ -1174,11 +1174,10 @@ BUILTIN_AGENTS.append(EXPIRY_CLOSE_CYCLES_AGENT)  # replaces the four agents abo
 # "Execution Modes" in docs/reference/execution-modes.md's branch-gate note — so the hold path
 # only ever engages on a prod/main deploy.
 #
-# `require_release: True` + `release_timeout_minutes: 5` route every
-# `close_position` fired by this agent through `_al_maybe_stage_agent_
-# close_hold` (Sprint 3) instead of the real broker handler — the close
-# is staged as a HELD AlgoOrder for operator review and auto-releases
-# after 5 minutes unless cancelled from Held Orders first.
+# `require_release: True` routes every `close_position` of this agent
+# through `_al_maybe_stage_agent_close_hold` instead of the broker
+# handler. #223: the action's `autorelease` (off) and `hold_min` (15)
+# decide whether the HELD close is ever released by itself.
 #
 # `tier: "medium"` is this agent's OWN alert tier (ntfy priority for its
 # rich alert) — a genuine profit-taking opportunity, not a risk event,

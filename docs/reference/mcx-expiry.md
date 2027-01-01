@@ -66,7 +66,8 @@ old slug `exit-tp-short-option-90` is renamed in place, same row id, by `_ae_ren
 - **Switch:** `close_position(autorelease=..., hold_min=15)`. Off by default: held until released or cancelled, cleared at
   session end by the held sweep. On: released after `hold_min`. Without the params a `require_release` agent keeps
   `release_timeout_minutes`. Rules: `backend/api/algo/profit_hold.py`. A change of the switch does not move rows already HELD.
-- **Legs expiring today** never match (the expiry close agent owns them). A hold already staged for such a leg is not
+- **Legs expiring today** never match (the expiry close agent owns them), nor, on a live tick, legs whose real expiry
+  is not in the instruments cache yet. A hold already staged for such a leg is not
   auto released. The expiry agent does not take over a held or released order of another agent.
 - **Auto release** re-checks the target on fresh positions and quote; below it, or unreadable, the row stays HELD and is
   checked again on each sweep.

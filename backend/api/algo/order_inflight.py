@@ -2,7 +2,7 @@
 
 Extracted from `expiry.py` (2026-11-24, audit finding #3) so both
 `expiry.py`'s `close_positions()` AND `actions_live.py`'s
-`_al_maybe_stage_agent_close_hold` (the exit-tp-short-option-90 staging
+`_al_maybe_stage_agent_close_hold` (the exit-tp-short-option staging
 path) can call the SAME check, instead of `actions_live.py` growing its
 own byte-identical copy — exactly the duplication-drift pattern audit
 finding #18 flags for the sibling context shims. Neither call site needs
@@ -59,7 +59,7 @@ async def _exp_leg_in_flight_this_session(
 
     2026-11-24 fix (audit finding #3): generalized beyond EXPIRY_CLOSE
     — `_al_maybe_stage_agent_close_hold` (AGENT_CLOSE, e.g.
-    exit-tp-short-option-90) now calls this SAME check too. Before this,
+    exit-tp-short-option) now calls this SAME check too. Before this,
     a released row that was `OPEN` and still chasing was invisible to
     AGENT_CLOSE's own dedup (which only sees `status=='HELD'` rows), so
     a second HELD row could stage and auto-release while the first

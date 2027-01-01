@@ -19,6 +19,7 @@ GAIN_METRIC = "short_option_gain_from_entry_pct"
 DEFAULT_HOLD_MIN = 15.0
 _PARAMS = ("autorelease", "hold_min")
 _ALERTED: set[tuple] = set()  # (row id, kind): one notice per row per process
+_UNKNOWN_EXPIRY: set[str] = set()  # logged once
 
 
 def opted_in(params: "dict | None") -> bool:
@@ -68,16 +69,28 @@ def hold_window_text(agent, params: "dict | None") -> str:
                    f"already working.")
 
 
-def expires_today(symbol: str, now=None) -> bool:
-    """`symbol` expires on the IST date of `now`. Those legs belong to the
-    expiry close agent."""
+def may_expire_today(symbol: str, now=None) -> bool:
+    """`symbol` expires on the IST date of `now`, or that cannot be told. Those
+    legs belong to the expiry close agent. The parser's monthly date can be days
+    off, so on a live tick (`now` within a day of the clock) an unlisted or
+    not yet loaded contract counts as unknown. A historical `now` (replay) uses
+    the parser's date."""
     from backend.api.algo.grammar import _parsed_or_none, _real_expiry_date_for_symbol
-    expiry = _real_expiry_date_for_symbol(symbol) or (_parsed_or_none(symbol) or {}).get("expiry")
-    if now is None or now.tzinfo is None:
-        today = (now or timestamp_indian()).date()
-    else:
-        today = now.astimezone(timestamp_indian().tzinfo).date()
-    return expiry == today
+    clock = timestamp_indian()
+    if now is None:
+        now = clock
+    if now.tzinfo is not None:
+        now = now.astimezone(clock.tzinfo)
+    expiry = _real_expiry_date_for_symbol(symbol)
+    if expiry is None:
+        if abs((clock.date() - now.date()).days) <= 1:
+            if symbol not in _UNKNOWN_EXPIRY:
+                _UNKNOWN_EXPIRY.add(symbol)
+                logger.warning(f"[PROFIT-HOLD] {symbol}: expiry not in the instruments "
+                               f"list yet, leg left out")
+            return True
+        expiry = (_parsed_or_none(symbol) or {}).get("expiry")
+    return expiry == now.date()
 
 
 def gain_threshold(conditions) -> "float | None":
@@ -119,8 +132,8 @@ async def auto_release_refusal(row, agent) -> "str | None":
     target = gain_threshold(getattr(agent, "conditions", None))
     if target is None:
         return None
-    if expires_today(row.symbol):
-        return ("the leg expires today and the expiry close cannot stage it while "
+    if may_expire_today(row.symbol):
+        return ("the leg expires today (or its expiry is not known) and the expiry close cannot stage it while "
                 "this order is held: release or cancel it by hand")
     from backend.api.algo.grammar_tokens.metric_short_option_gain_from_entry_pct import (
         _metric_short_option_gain_from_entry_pct as gain_of)
@@ -180,7 +193,7 @@ async def auto_release_refused(row, category: str, agent) -> bool:
     if why is None:
         return False
     logger.info(f"[AUTO-RELEASE] HELD order {row.id} {row.symbol} stays held: {why}")
-    kind = "expiry" if expires_today(row.symbol) else "target"
+    kind = "expiry" if may_expire_today(row.symbol) else "target"
     if (row.id, kind) not in _ALERTED:
         _ALERTED.add((row.id, kind))
         try:

@@ -39,7 +39,8 @@ def _metric_short_option_gain_from_entry_pct(ctx, row):
     verbatim rather than re-derived.
 
     Returns None (never a coerced 0) when:
-      - the option expires today (IST date of `ctx.now`), or
+      - the option expires today (IST date of `ctx.now`), or, on a live
+        tick, its real expiry is not known yet, or
       - `quantity` is missing, non-finite, or >= 0 (this metric is
         meaningless/undefined for a long position or a flat row — a
         LONG leaf must never be silently evaluated by this metric), or
@@ -70,8 +71,8 @@ def _metric_short_option_gain_from_entry_pct(ctx, row):
         return None
 
     # #223: a leg expiring today belongs to the expiry close agent.
-    from backend.api.algo.profit_hold import expires_today
-    if expires_today(str(symbol), getattr(ctx, 'now', None)):
+    from backend.api.algo.profit_hold import may_expire_today
+    if may_expire_today(str(symbol), getattr(ctx, 'now', None)):
         return None
 
     if row.get('price_source') in _DEGRADED_PRICE_SOURCES:

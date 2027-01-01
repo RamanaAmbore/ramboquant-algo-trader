@@ -198,15 +198,45 @@ async def test_params_route_to_the_hold_even_without_require_release():
 
 # ── All matching legs in one cycle ───────────────────────────────────
 
-def test_three_legs_of_one_account_all_fire_in_one_cycle():
-    from backend.api.algo.agent_engine_dispatch_helpers import _ae_fanout_matches
+@pytest.mark.asyncio
+async def test_three_legs_of_one_account_are_all_staged_in_one_cycle():
+    from backend.api.algo import actions_live
+    symbols = ["NIFTY26NOV24000CE", "NIFTY26NOV23000PE", "NIFTY26NOV25000CE"]
+    rows = [{"account": "A1", "account_id": "A1", "tradingsymbol": s, "symbol": s,
+             "exchange": "NFO", "quantity": -50} for s in symbols]
     matches = [{"metric": "short_option_gain_from_entry_pct", "scope": "positions.any_symbol",
-                "account": "A1", "op": ">=", "threshold": 75, "value": 80,
-                "row": {"account": "A1", "tradingsymbol": s, "exchange": "NFO"}}
-               for s in ("NIFTY26NOV24000CE", "NIFTY26NOV23000PE", "NIFTY26NOV25000CE")]
-    store: dict = {}
-    fired = agent_engine._v2_apply_escalation_gate(_agent(), matches, _NOW, 30, store=store)
-    assert len(_ae_fanout_matches(fired)) == 3
+                "account": "A1", "op": ">=", "threshold": 75, "value": 80, "row": r}
+               for r in rows]
+    agent = agent_engine._ae_build_agent_row(_spec())
+    agent.id = 7
+    pending: list = []
+    agent_engine._V2_LATCH.clear()
+    agent_engine._cycle_maybe_buffer_fire(
+        agent, matches, now=_NOW, bypass_suppression=False, bypass_schedule=True,
+        sim_mode=False, alert_state={}, cfg={"cooldown_min": 30}, broadcast_fn=None,
+        debounce_min=0, pending_dispatches=pending)
+    rec = AsyncMock(return_value=11)
+    ctx = {"now": _NOW, "sim_mode": False, "nse_open": True, "mcx_open": True,
+           "alert_state": {}, "position_rows": rows}
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+         patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+         patch("backend.shared.helpers.settings.get_bool_fresh", AsyncMock(return_value=False)), \
+         patch.object(actions_live, "_al_close_resolve_position",
+                      AsyncMock(return_value=("BUY", 50, "NRML"))), \
+         patch.object(actions_live, "_al_agent_close_recently_cancelled_this_session",
+                      AsyncMock(return_value=False)), \
+         patch.object(actions_live, "_al_find_held_agent_close", AsyncMock(return_value=None)), \
+         patch.object(actions_live, "_al_send_agent_close_hold_alert", AsyncMock()), \
+         patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
+               AsyncMock(return_value=False)), \
+         patch("backend.api.algo.order_hold_gate.record_held_order", rec), \
+         patch.object(agent_engine, "_v2_send_rich_alert", AsyncMock(return_value=False)), \
+         patch.object(agent_engine, "dispatch", AsyncMock()), \
+         patch("backend.api.algo.events.log_event", AsyncMock()):
+        await agent_engine._cycle_dispatch_survivors(pending, _NOW, ctx, None)
+    agent_engine._V2_LATCH.clear()
+    assert sorted(c.kwargs["symbol"] for c in rec.await_args_list) == sorted(symbols)
+    assert all(c.kwargs["auto_release_at"] is None for c in rec.await_args_list)
 
 
 # ── Legs expiring today are never staged ─────────────────────────────
@@ -227,6 +257,22 @@ def test_metric_skips_a_leg_expiring_today():
     with patch("backend.api.algo.grammar._real_expiry_date_for_symbol",
                return_value=_NOW.date() + timedelta(days=3)):
         assert metric(ctx, _pos()) == 80.0
+
+
+def test_unknown_expiry_on_a_live_tick_gives_no_match_until_it_is_known():
+    from backend.api.algo.grammar_tokens.metric_short_option_gain_from_entry_pct import (
+        _metric_short_option_gain_from_entry_pct as metric)
+    live = SimpleNamespace(now=datetime.now(timezone.utc))
+    with patch("backend.api.algo.grammar._real_expiry_date_for_symbol", return_value=None):
+        assert metric(live, _pos()) is None
+    with patch("backend.api.algo.grammar._real_expiry_date_for_symbol",
+               return_value=date(2099, 1, 1)):
+        assert metric(live, _pos()) == 80.0
+
+
+@pytest.mark.asyncio
+async def test_auto_release_stays_held_when_expiry_is_unknown():
+    assert "expir" in await _refusal(20.0, expiry=None)
 
 
 # ── Auto release re-check and order book ─────────────────────────────
