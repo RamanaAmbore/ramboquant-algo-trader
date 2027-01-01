@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, longOptionPremium, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, draftLegPnl, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
+import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, longOptionPremium, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, draftLegPnl, legPnlPct, legCaptPct, legIsClosed, legDisplayQty, legCost } from '$lib/data/derivativesMath.js';
 import storeSrc from '$lib/data/portfolioStore.svelte.js?raw';
 import breakdownSrc from '$lib/NavBreakdown.svelte?raw';
 import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
@@ -995,5 +995,34 @@ describe('longOptionPremium (#87)', () => {
       expect(src).toMatch(/longOptionPremium\(p\)/);
       expect(src).not.toMatch(/average_price \?\? 0\) \* Number\(p\.quantity/);
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Draft legs in the Legs TOTAL (#180)
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('legPnlTotal — draft rows add what their cell shows (#180)', () => {
+  const real = { source: 'live', pnl: 500 };
+  const draft = { source: 'draft', qty: 75, avg_cost: 100 };
+
+  it('adds the draft value to the broker rows', () => {
+    expect(legPnlTotal([real, draft], () => 1500)).toBe(2000);
+    expect(legPnlTotal([draft], () => -300)).toBe(-300);
+  });
+  it('a draft with no value adds nothing', () => {
+    expect(legPnlTotal([real, draft], () => null)).toBe(500);
+  });
+  it('the draft valuer is never applied to a broker or draft_store row', () => {
+    expect(legPnlTotal([real, { source: 'draft_store', pnl: 7 }], () => 9999)).toBe(507);
+  });
+});
+
+describe('legCost — a draft never borrows another position\'s entry (#180)', () => {
+  it('a draft without an entry price has no cost, whatever the analytics say', () => {
+    expect(legCost({ source: 'draft', avg_cost: null }, { avg_cost: 90 })).toBeNull();
+    expect(legCost({ source: 'draft', avg_cost: 100 }, { avg_cost: 90 })).toBe(100);
+  });
+  it('a broker row still falls back to the analytics cost', () => {
+    expect(legCost({ source: 'live', avg_cost: null }, { avg_cost: 90 })).toBe(90);
   });
 });

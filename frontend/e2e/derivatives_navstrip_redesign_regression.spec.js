@@ -228,7 +228,7 @@ test.describe('§2/§5 static regression guards', () => {
       /\{@const _totalPnl = _selectedCands\.reduce\(\(s, c\) => s \+ Number\(c\.pnl \?\? 0\), 0\)\}/,
     );
     expect(content).toMatch(
-      /\{@const _totalPnl = legPnlTotal\(_legsTotalsBase\.filter\(c => _isLegEnabled\(c\)\)\.map\(_withLivePnl\)\)\}/,
+      /\{@const _totalPnl = legPnlTotal\(_legsTotalsBase\.filter\(c => _isLegEnabled\(c\)\)\.map\(_withLivePnl\), CAND_COLUMN_SPECS\.pnl\.accessor\)\}/,
     );
   });
 

@@ -6390,7 +6390,7 @@
                  search box moved P&L TOTAL while Day/Exp TOTAL stayed
                  fixed, and P&L TOTAL no longer equalled the sum of the
                  rows actually visible in the grid either. -->
-            {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)).map(_withLivePnl))}
+            {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)).map(_withLivePnl), CAND_COLUMN_SPECS.pnl.accessor)}
             {@const _closeCostTotal = sumCloseCost(_legsTotalsBase.filter(c => _isLegEnabled(c)), (c) => legCloseCost(c, _candSortLtp(c)))}
             {@const _tg = _mergedGreeks ?? strategy?.aggregate_greeks ?? { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 }}
             <div class="cand-row cand-row-total">
@@ -6415,7 +6415,7 @@
                 {aggCompact(_legsDayPnlTotal)}
               </span>
               <span class="num tf-cell cand-pnl {_totalPnl > 0 ? 'cell-pos' : _totalPnl < 0 ? 'cell-neg' : 'cell-flat'}"
-                    title={legsTab === 'legs' ? "Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts" : 'Σ P&L across the checked open positions in this view (unaffected by the search box)'}>
+                    title={legsTab === 'legs' ? "Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts, plus any checked draft legs" : 'Σ P&L across the checked open positions in this view (unaffected by the search box)'}>
                 {aggCompact(_totalPnl)}
               </span>
               <span class="num"></span><!-- P&L % — not a meaningful sum across differing cost bases -->
