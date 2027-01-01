@@ -82,8 +82,10 @@ test.describe('automation — event agents: renderer is a fixed, read-only badge
     const row = await openEventRow(page);
     await expect(row.locator('.topic-badge', { hasText: 'renderer:' })).toBeVisible();
 
-    // No input/select/textarea in the expanded body carries the renderer key.
-    const editable = row.locator('input, select, textarea');
+    // The only editable control in the expanded body is the run-priority
+    // number (#197); nothing edits the renderer.
+    await expect(row.getByTestId('agent-priority-input')).toHaveCount(1);
+    const editable = row.locator('input:not([data-testid="agent-priority-input"]), select, textarea');
     await expect(editable).toHaveCount(0);
   });
 
