@@ -334,7 +334,7 @@ Invariant: a builtin agent spec that explicitly needs `trade_mode: "live"` to re
 
 ## Hard rules (summary, moved from CLAUDE.md 2026-12-26)
 
-- Close-window session source (#110): an `exchange_schedule` date row and a regular day give the window and the close path one close. A day declared only in `market_special_sessions` still moves the window and not the close path (pinned in `test_expiry_110_window_session_source.py`, decision pending), so declare a special session in `exchange_schedule`.
+- Close-window session source (#110): an `exchange_schedule` date row and a regular day give the window and the close path one close. A day declared only in `market_special_sessions` still moves the window and not the close path (pinned in `test_expiry_110_window_session_source.py`, decision pending), so declare a special session in `exchange_schedule`. A system today-pin row with a close other than the regular one also splits them (close path follows the pin, window does not; the stored MCX default is 23:30 even when the real close is 23:55).
 - One MCX netting: `ExpiryEngine.classify_prepared`. Never add a second pass; the `is_unhedged`/`net_qty` columns fill after spot prices and the instruments warm (#110).
 - The pre-close alert and the close path run the same stale-frame check (`expiry_frame_flags`), with separate alert episodes so the early alert cannot silence the later one (#110).
 

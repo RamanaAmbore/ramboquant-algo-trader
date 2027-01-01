@@ -2,9 +2,10 @@
 close path's `resolved_close_utc`, both run for real on the same rows.
 
 An `exchange_schedule` date row (since #142 the window applies it first) and a
-regular day give the SAME close. One case still differs and is pinned here as
+regular day give the SAME close. Two cases still differ and are pinned here as
 current behaviour, pending a decision: a day declared only in
-`market_special_sessions` moves the window but not the close path.
+`market_special_sessions` moves the window but not the close path, and a
+system today-pin row moves the close path but not the window.
 """
 from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
@@ -66,11 +67,14 @@ def test_a_schedule_date_row_gives_one_close(exchange, special):
     assert _closes(exchange, dated, special) == (time(13, 0), time(13, 0))
 
 
-@pytest.mark.parametrize("exchange", ["MCX", "NFO"])
-def test_a_system_today_pin_does_not_split_the_two(exchange):
-    pin = _row(CASES[exchange][2], DAY, time(8), REGULAR[exchange], source="system",
+@pytest.mark.parametrize("exchange, pinned", [("MCX", time(23, 30)), ("NFO", time(15, 0))])
+def test_a_system_today_pin_with_another_close_splits_them(exchange, pinned):
+    """Current behaviour, not the target: a pin (copy of the stored default
+    row) is ignored by the window and honoured by the close path. The stored
+    MCX default is 23:30 all year, the winter close 23:55."""
+    pin = _row(CASES[exchange][2], DAY, time(8), pinned, source="system",
                reason="pinned: default shortened")
-    assert _closes(exchange, [pin]) == (REGULAR[exchange], REGULAR[exchange])
+    assert _closes(exchange, [pin]) == (REGULAR[exchange], pinned)
 
 
 @pytest.mark.parametrize("exchange", ["MCX", "NFO"])
